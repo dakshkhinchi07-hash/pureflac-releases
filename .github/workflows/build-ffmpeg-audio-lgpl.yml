@@ -1,1 +1,63 @@
+name: Build Audio-Only LGPL FFmpeg (Windows x64)
 
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_tag:
+        description: "FFmpeg release tag to build (e.g. n7.1)"
+        required: true
+        default: "n7.1"
+
+jobs:
+  build-audio-only-lgpl:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install MinGW-w64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm yasm pkg-config git tar
+
+      - name: Clone exact FFmpeg source tag
+        run: |
+          git clone --depth 1 --branch "${{ inputs.ffmpeg_tag }}" https://github.com/FFmpeg/FFmpeg.git ffmpeg-src
+
+      - name: Configure & compile stripped audio-only LGPL ffmpeg.exe
+        working-directory: ffmpeg-src
+        run: |
+          CONFIG_CMD="./configure \
+            --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32- \
+            --pkg-config=pkg-config --enable-cross-compile \
+            --disable-debug --disable-doc --disable-ffplay --disable-ffprobe \
+            --disable-network --disable-autodetect --disable-everything \
+            --enable-small --extra-ldflags=-static \
+            --enable-protocol=file,pipe \
+            --enable-demuxer=flac,wav,aiff,mov,ape,wv,mp3,aac,ogg,matroska \
+            --enable-decoder=flac,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,alac,ape,wavpack,mp3,mp3float,aac,vorbis,opus \
+            --enable-parser=flac,mpegaudio,aac,opus,vorbis \
+            --enable-muxer=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le \
+            --enable-encoder=pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le \
+            --enable-filter=aresample,aformat"
+
+          echo "$CONFIG_CMD" > BUILD-CONFIGURE.txt
+          git diff > changes.diff
+          eval "$CONFIG_CMD"
+          make -j"$(nproc)" ffmpeg.exe
+          x86_64-w64-mingw32-strip ffmpeg.exe
+          ls -lh ffmpeg.exe
+
+      - name: Package exact matching LGPL source archive + binary
+        run: |
+          mkdir -p dist
+          cp ffmpeg-src/ffmpeg.exe dist/ffmpeg.exe
+          cp ffmpeg-src/COPYING.LGPLv2.1 dist/FFMPEG-LGPL-LICENSE.txt
+          cp ffmpeg-src/BUILD-CONFIGURE.txt dist/BUILD-CONFIGURE.txt
+          git -C ffmpeg-src clean -fdx -e BUILD-CONFIGURE.txt -e changes.diff
+          tar -czf "dist/pureflac-ffmpeg-src-${{ inputs.ffmpeg_tag }}.tar.gz" --exclude='.git' ffmpeg-src
+          sha256sum dist/* > dist/SHA256SUMS.txt
+          ls -lh dist/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pureflac-ffmpeg-audio-lgpl-${{ inputs.ffmpeg_tag }}
+          path: dist/
